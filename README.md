@@ -13,6 +13,18 @@ A site engineer calls the hotline and gives a spoken status update. The agent as
 
 Built on the official hackathon starter kit: [twilio-cr-gemini-python](https://github.com/rishabkumar7/twilio-cr-gemini-python) (Gemini + Conversation Relay, from the [Twilio resources page](https://twilio.devpost.com/resources)).
 
+## Architecture
+
+```mermaid
+flowchart LR
+  A[Caller, Arabic] --> B[Twilio number]
+  B --> C[Conversation Relay: STT + TTS + barge-in]
+  C -- WebSocket text --> D[FastAPI server: main.py]
+  D --> E[Gemini 2.5 Flash]
+  E --> F[tools.py: get_project_info / save_action_note / list_open_actions]
+  F --> G[(site_data.py + action_notes.jsonl)]
+```
+
 ## Prerequisites
 
 - Python 3.10+
