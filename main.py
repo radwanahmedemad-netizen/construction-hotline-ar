@@ -36,6 +36,10 @@ VOICE = os.getenv("CR_VOICE", "ar-XA-Chirp3-HD-Charon")
 FALLBACK_REPLY = "عذراً، حصلت مشكلة بسيطة. ممكن تعيد آخر جملة؟"
 
 app = FastAPI()
+
+from webchat import router as chat_router  # noqa: E402
+
+app.include_router(chat_router)
 backend = None  # created lazily so imports never need credentials
 sessions = {}  # CallSid -> chat
 

@@ -70,3 +70,7 @@ python simulate.py              # same, against real Gemini (needs GOOGLE_API_KE
 ```
 
 Credentials (`GOOGLE_API_KEY`, `NGROK_URL`, Twilio webhook) are read from `.env` at runtime only; nothing is hard-coded.
+
+## Web chat (no Twilio needed)
+
+Set `CHAT_TOKEN` in `.env`, run `python main.py`, open `/chat?k=<CHAT_TOKEN>`. Arabic RTL page that uses the same Gemini pipeline and tools as the phone call, with optional mic input and read-aloud. Rate limited (`CHAT_MAX_PER_HOUR`, default 120). Expose it with `cloudflared tunnel --url http://127.0.0.1:8080` if you want to open it from a phone.

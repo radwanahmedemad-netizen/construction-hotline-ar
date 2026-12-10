@@ -64,3 +64,13 @@ def test_ws_token(monkeypatch):
             ws.receive_text()
     with client.websocket_connect("/ws?t=tok") as ws:
         ws.send_text(json.dumps({"type": "setup", "callSid": "CA2"}))
+
+
+def test_webchat(monkeypatch, tmp_path):
+    monkeypatch.setenv("CHAT_TOKEN", "k1")
+    monkeypatch.setattr(tools, "NOTES_FILE", str(tmp_path / "n.jsonl"))
+    assert client.get("/chat").status_code == 404
+    assert client.get("/chat?k=k1").status_code == 200
+    assert client.post("/api/chat?k=bad", json={"sid": "s", "text": "x"}).status_code == 403
+    r = client.post("/api/chat?k=k1", json={"sid": "s", "text": "تحديث"})
+    assert r.status_code == 200 and r.json()["reply"]
