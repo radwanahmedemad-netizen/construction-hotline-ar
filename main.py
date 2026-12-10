@@ -13,8 +13,12 @@ so the app imports and tests run without Twilio or Google credentials.
 """
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import os
+import secrets
 from xml.sax.saxutils import quoteattr
 
 import uvicorn
@@ -46,7 +50,22 @@ def _backend():
 def _ws_url(request: Request) -> str:
     domain = os.getenv("NGROK_URL") or request.headers.get("host", "")
     domain = domain.replace("https://", "").replace("http://", "").strip("/")
-    return f"wss://{domain}/ws"
+    token = os.getenv("WS_TOKEN")
+    return f"wss://{domain}/ws" + (f"?t={token}" if token else "")
+
+
+def twilio_signature(auth_token: str, url: str, params: dict) -> str:
+    """Twilio request signature: base64(HMAC-SHA1(token, url + sorted key+value pairs))."""
+    data = url + "".join(f"{k}{params[k]}" for k in sorted(params))
+    digest = hmac.new(auth_token.encode(), data.encode(), hashlib.sha1).digest()
+    return base64.b64encode(digest).decode()
+
+
+def _public_url(request: Request) -> str:
+    """The URL Twilio called, rebuilt behind ngrok/proxies."""
+    host = os.getenv("NGROK_URL") or request.headers.get("host", "")
+    host = host.replace("https://", "").replace("http://", "").strip("/")
+    return f"https://{host}{request.url.path}"
 
 
 def build_twiml(ws_url: str) -> str:
@@ -73,6 +92,14 @@ async def health():
 
 @app.post("/twiml")
 async def twiml_endpoint(request: Request):
+    # If TWILIO_AUTH_TOKEN is set, only accept requests really signed by Twilio.
+    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+    if auth_token:
+        form = dict((await request.form()).items())
+        expected = twilio_signature(auth_token, _public_url(request), form)
+        given = request.headers.get("x-twilio-signature", "")
+        if not hmac.compare_digest(expected, given):
+            return Response(status_code=403, content="invalid signature")
     return Response(content=build_twiml(_ws_url(request)), media_type="text/xml")
 
 
@@ -89,6 +116,13 @@ async def reply_for(chat, user_prompt: str) -> str:
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """Real-time text exchange with Conversation Relay."""
+    # If WS_TOKEN is set, the TwiML puts it in the URL; reject sockets without it.
+    ws_token = os.getenv("WS_TOKEN")
+    if ws_token and not secrets.compare_digest(
+        websocket.query_params.get("t", ""), ws_token
+    ):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     call_sid = None
     try:

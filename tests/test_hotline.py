@@ -40,3 +40,27 @@ def test_full_call_saves_action_note(tmp_path, monkeypatch):
 def test_tools():
     assert "الطابق الأول" in tools.get_project_info("الطابق الأول")
     assert "لم أجد" in tools.get_project_info("شيء غير موجود")
+
+
+def test_signature_check(monkeypatch):
+    from main import twilio_signature
+
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "secret")
+    assert client.post("/twiml").status_code == 403
+    sig = twilio_signature("secret", "https://demo.ngrok-free.app/twiml", {})
+    assert client.post("/twiml", headers={"X-Twilio-Signature": sig}).status_code == 200
+    # matches Twilio's official RequestValidator (checked when building this test)
+    assert twilio_signature("tok", "https://x.ngrok-free.app/twiml", {"CallSid": "CA1", "From": "+1415"}) == \
+        "Cdqc1tJjh949ePjL9Qp2/lhzAes="
+
+
+def test_ws_token(monkeypatch):
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setenv("WS_TOKEN", "tok")
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws?t=bad") as ws:
+            ws.receive_text()
+    with client.websocket_connect("/ws?t=tok") as ws:
+        ws.send_text(json.dumps({"type": "setup", "callSid": "CA2"}))

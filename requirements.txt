@@ -5,3 +5,4 @@ fastapi
 websockets
 httpx
 pytest
+python-multipart
