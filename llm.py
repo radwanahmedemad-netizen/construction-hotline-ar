@@ -23,11 +23,18 @@ class GeminiBackend:
         self._genai = genai
         self._client = genai.Client(api_key=api_key)
 
-    def new_chat(self):
+    def new_chat(self, history=None):
+        """history: optional [{"role": "user"|"model", "text": str}] to resume a conversation."""
         from google.genai import types
 
+        past = [
+            types.Content(role=h["role"], parts=[types.Part(text=h["text"])])
+            for h in (history or [])
+            if h.get("role") in ("user", "model") and h.get("text")
+        ]
         session = self._client.chats.create(
             model=MODEL,
+            history=past,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT, tools=TOOL_FUNCS
             ),
@@ -47,7 +54,7 @@ class _GeminiChat:
 class ScriptedBackend:
     """Walks the intended flow: update -> owner -> deadline -> read-back -> save."""
 
-    def new_chat(self):
+    def new_chat(self, history=None):
         return _ScriptedChat()
 
 
