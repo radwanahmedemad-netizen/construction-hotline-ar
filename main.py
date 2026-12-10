@@ -7,154 +7,130 @@ Arabic construction-site hotline.
 Flow: a site engineer calls, gives a spoken status update, the agent asks
 for the action owner and the deadline, reads the note back for confirmation,
 and saves a structured action note (fictional data only).
+
+Credentials are read from the environment (.env) only when the server starts,
+so the app imports and tests run without Twilio or Google credentials.
 """
 
-import os
+import asyncio
 import json
+import os
+from xml.sax.saxutils import quoteattr
+
 import uvicorn
-from google import genai
-from google.genai import types
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response
 from dotenv import load_dotenv
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 
-from tools import get_project_info, save_action_note, list_open_actions
+from llm import get_backend
+from prompts import WELCOME_GREETING
 
-# Load environment variables from .env file
 load_dotenv()
 
-# --- Configuration ---
 PORT = int(os.getenv("PORT", "8080"))
-DOMAIN = os.getenv("NGROK_URL")
-if not DOMAIN:
-    raise ValueError("NGROK_URL environment variable not set.")
-WS_URL = f"wss://{DOMAIN}/ws"
-
-# Arabic welcome greeting, spoken as soon as the call connects.
-WELCOME_GREETING = (
-    "أهلاً بك في الخط الساخن لموقع برج الواجهة. "
-    "أنا المساعد الصوتي للموقع. قولي آخر تحديث عندك، "
-    "وهسجله وأطلع لك ملاحظة إجراء جاهزة."
-)
-
-# System prompt for Gemini. Written in simple spoken Arabic so the model
-# answers in Arabic and stays on task.
-SYSTEM_PROMPT = """أنت مساعد صوتي لخط ساخن في موقع تشييد. المتصل مهندس موقع بيتصل عشان يديك تحديث عن سير العمل.
-
-قواعد المحادثة:
-1. اتكلم دايماً بالعربي الفصيح البسيط، وبجمل قصيرة تنفع تتقال في التليفون.
-2. دورك إنك تستلم تحديث الحالة من المهندس، وبعدها تسأله سؤالين بالترتيب: مين المسؤول عن تنفيذ الإجراء؟ وإيه الموعد النهائي؟
-3. لو المهندس ذكر المسؤول أو الموعد من نفسه، متسألوش تاني، أكدله المعلومة بس.
-4. لما تجمع التحديث والمسؤول والموعد، اقرأ الملاحظة كاملة للمهندس عشان يأكدها قبل الحفظ.
-5. بعد ما المهندس يأكد، استخدم أداة save_action_note عشان تحفظ ملاحظة الإجراء، وقوله إنها اتحفظت ورقمها.
-6. لو سألك عن معلومات المشروع (مناطق العمل، فرق العمل، نسب الإنجاز) استخدم أداة get_project_info. ممنوع تخترع أرقام من عندك.
-7. لو سألك عن الإجراءات المفتوحة استخدم أداة list_open_actions.
-8. كل الأرقام اكتبها بالكلمات، مثلاً قول خمسة وعشرين مش 25.
-9. ممنوع تستخدم رموز أو نجوم أو إيموجي، لأن كلامك هيتحول لصوت.
-10. لو المهندس قاطعك أو غير رأيه، اسمع الجديد وعدل الملاحظة.
-11. لو المهندس خلص، ودعه بشكل مختصر وقوله إن الملاحظة هتتوزع على فريق المشروع.
-
-كل بيانات المشروع اللي عندك خيالية ولمشروع تجريبي اسمه برج الواجهة. لو حد سألك عن مشروع حقيقي أو شركة حقيقية، وضح إن ده نموذج تجريبي ببيانات وهمية."""
-
-# --- Gemini API Initialization ---
-GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
-if not GOOGLE_API_KEY:
-    raise ValueError("GOOGLE_API_KEY environment variable not set.")
-
-client = genai.Client(api_key=GOOGLE_API_KEY)
-
-# Active chat sessions, keyed by Twilio CallSid
-sessions = {}
+LANGUAGE = os.getenv("CR_LANGUAGE", "ar-SA")
+VOICE = os.getenv("CR_VOICE", "ar-XA-Chirp3-HD-Charon")
+FALLBACK_REPLY = "عذراً، حصلت مشكلة بسيطة. ممكن تعيد آخر جملة؟"
 
 app = FastAPI()
+backend = None  # created lazily so imports never need credentials
+sessions = {}  # CallSid -> chat
 
 
-def gemini_response(chat_session, user_prompt):
-    """Get a response from the Gemini API."""
-    response = chat_session.send_message(user_prompt)
-    return response.text
+def _backend():
+    global backend
+    if backend is None:
+        backend = get_backend()
+    return backend
 
 
-@app.post("/twiml")
-async def twiml_endpoint():
-    """Return TwiML telling Twilio to open a Conversation Relay WebSocket.
+def _ws_url(request: Request) -> str:
+    domain = os.getenv("NGROK_URL") or request.headers.get("host", "")
+    domain = domain.replace("https://", "").replace("http://", "").strip("/")
+    return f"wss://{domain}/ws"
 
-    language=ar-SA sets both transcription and TTS language.
-    ttsProvider=Google with an ar-XA Chirp3 HD voice for natural Arabic.
-    """
-    xml_response = f"""<?xml version="1.0" encoding="UTF-8"?>
+
+def build_twiml(ws_url: str) -> str:
+    """TwiML that opens a Conversation Relay WebSocket (ar-SA, Google Chirp3 voice)."""
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Connect>
     <ConversationRelay
-      url="{WS_URL}"
-      welcomeGreeting="{WELCOME_GREETING}"
-      language="ar-SA"
+      url={quoteattr(ws_url)}
+      welcomeGreeting={quoteattr(WELCOME_GREETING)}
+      language={quoteattr(LANGUAGE)}
       ttsProvider="Google"
-      voice="ar-XA-Chirp3-HD-Charon"
+      voice={quoteattr(VOICE)}
       transcriptionProvider="Deepgram"
       speechModel="nova-3-general" />
   </Connect>
 </Response>"""
-    return Response(content=xml_response, media_type="text/xml")
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
+
+
+@app.post("/twiml")
+async def twiml_endpoint(request: Request):
+    return Response(content=build_twiml(_ws_url(request)), media_type="text/xml")
+
+
+async def reply_for(chat, user_prompt: str) -> str:
+    """Run the (blocking) LLM call off the event loop; never let a failure kill the call."""
+    try:
+        text = await asyncio.to_thread(chat.send, user_prompt)
+        return text or FALLBACK_REPLY
+    except Exception as exc:  # network, quota, safety block
+        print(f"LLM error: {exc!r}")
+        return FALLBACK_REPLY
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    """WebSocket endpoint for real-time text exchange with Conversation Relay."""
+    """Real-time text exchange with Conversation Relay."""
     await websocket.accept()
     call_sid = None
-
     try:
         while True:
-            data = await websocket.receive_text()
-            message = json.loads(data)
+            message = json.loads(await websocket.receive_text())
+            kind = message.get("type")
 
-            if message["type"] == "setup":
+            if kind == "setup":
                 call_sid = message["callSid"]
                 print(f"Setup for call: {call_sid}")
-                sessions[call_sid] = client.chats.create(
-                    model="gemini-2.5-flash",
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        tools=[get_project_info, save_action_note, list_open_actions],
-                    ),
-                )
+                sessions[call_sid] = _backend().new_chat()
 
-            elif message["type"] == "prompt":
-                if not call_sid or call_sid not in sessions:
+            elif kind == "prompt":
+                chat = sessions.get(call_sid)
+                if chat is None:
                     print(f"Error: prompt for unknown call_sid {call_sid}")
                     continue
-
-                user_prompt = message["voicePrompt"]
+                user_prompt = message.get("voicePrompt", "")
                 print(f"Caller said: {user_prompt}")
-
-                chat_session = sessions[call_sid]
-                response_text = gemini_response(chat_session, user_prompt)
-
+                reply = await reply_for(chat, user_prompt)
                 await websocket.send_text(
-                    json.dumps({
-                        "type": "text",
-                        "token": response_text,
-                        "last": True,
-                    })
+                    json.dumps({"type": "text", "token": reply, "last": True},
+                               ensure_ascii=False)
                 )
-                print(f"Agent said: {response_text}")
+                print(f"Agent said: {reply}")
 
-            elif message["type"] == "interrupt":
-                # Caller barged in; the next prompt carries the new speech.
+            elif kind == "interrupt":
                 print(f"Caller interrupted during call {call_sid}.")
 
-            else:
-                print(f"Unknown message type: {message['type']}")
+            elif kind == "error":
+                print(f"Conversation Relay error: {message.get('description')}")
 
+            else:
+                print(f"Unknown message type: {kind}")
     except WebSocketDisconnect:
         print(f"WebSocket closed for call {call_sid}")
-        if call_sid in sessions:
-            sessions.pop(call_sid)
-            print(f"Cleared session for call {call_sid}")
+    finally:
+        sessions.pop(call_sid, None)
 
 
 if __name__ == "__main__":
+    if not os.getenv("NGROK_URL"):
+        print("Note: NGROK_URL not set; the WebSocket URL will come from the request Host header.")
     print(f"Starting server on port {PORT}")
-    print(f"WebSocket URL for Twilio: {WS_URL}")
     uvicorn.run(app, host="0.0.0.0", port=PORT)

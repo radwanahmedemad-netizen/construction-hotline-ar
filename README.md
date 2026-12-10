@@ -48,3 +48,13 @@ In the Twilio Console, set your phone number's voice webhook ("A CALL COMES IN")
 
 - Twilio promo credit covers Twilio usage only (voice minutes, phone number). Gemini API via AI Studio has a free tier. Set spending limits and keep test calls short.
 - Never commit `.env` or any API keys. See `.gitignore`.
+
+## Test without Twilio or an API key
+
+```bash
+pytest -q                       # TwiML + full simulated call over the WebSocket (offline backend)
+python simulate.py --offline    # type a call in the terminal
+python simulate.py              # same, against real Gemini (needs GOOGLE_API_KEY)
+```
+
+Credentials (`GOOGLE_API_KEY`, `NGROK_URL`, Twilio webhook) are read from `.env` at runtime only; nothing is hard-coded.
