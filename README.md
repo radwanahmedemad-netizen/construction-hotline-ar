@@ -8,7 +8,7 @@ A site engineer calls the hotline and gives a spoken status update. The agent as
 
 1. A call comes into a Twilio number. Twilio requests `POST /twiml`.
 2. The app returns TwiML that opens a **Conversation Relay** WebSocket to `/ws` (Arabic: `language="ar-SA"`, Google TTS voice `ar-XA-Chirp3-HD-Charon`).
-3. Twilio handles speech-to-text, text-to-speech, and interruptions. The app exchanges text with **Google Gemini** (`gemini-2.5-flash`) over the WebSocket.
+3. Twilio handles speech-to-text, text-to-speech, and interruptions. The app exchanges text with **Google Gemini** (`gemini-3.5-flash-lite (override with GEMINI_MODEL; 2.5-flash is closed to new API keys)`) over the WebSocket.
 4. Gemini uses tool calling: `get_project_info` (fictional site data), `save_action_note` (confirmed action notes, also appended to `action_notes.jsonl`), and `list_open_actions`.
 
 Built on the official hackathon starter kit: [twilio-cr-gemini-python](https://github.com/rishabkumar7/twilio-cr-gemini-python) (Gemini + Conversation Relay, from the [Twilio resources page](https://twilio.devpost.com/resources)).

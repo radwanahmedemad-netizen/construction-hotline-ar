@@ -13,7 +13,7 @@ import tools
 from prompts import SYSTEM_PROMPT
 
 TOOL_FUNCS = [tools.get_project_info, tools.save_action_note, tools.list_open_actions]
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 class GeminiBackend:
@@ -32,12 +32,13 @@ class GeminiBackend:
                 system_instruction=SYSTEM_PROMPT, tools=TOOL_FUNCS
             ),
         )
-        return _GeminiChat(session)
+        return _GeminiChat(session, self)
 
 
 class _GeminiChat:
-    def __init__(self, session):
+    def __init__(self, session, owner):
         self._session = session
+        self._owner = owner  # keep the client alive; it closes when garbage collected
 
     def send(self, text: str) -> str:
         return (self._session.send_message(text).text or "").strip()
